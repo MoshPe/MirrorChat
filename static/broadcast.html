@@ -1,0 +1,134 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Broadcast</title>
+<style>
+    body { font-family: system-ui, sans-serif; margin: 16px; }
+    video { width: 60vw; border: 1px solid #ccc; border-radius: 8px; }
+    #log { white-space: pre-wrap; font-family: ui-monospace, monospace; }
+</style>
+<h2>Broadcast</h2>
+<button id="btnShare">Share Screen</button>
+<button id="stopBtn">Stop Sharing</button>
+<div>
+    <video id="preview" autoplay playsinline muted></video>
+</div>
+<div>
+    <h3>Chat</h3>
+    <div id="chat" style="border:1px solid #ccc;height:160px;overflow:auto;padding:6px;"></div>
+    <input id="chatInput" placeholder="Type message..." />
+    <button id="sendChat">Send</button>
+</div>
+<pre id="log"></pre>
+
+<script>
+    const qs = new URLSearchParams(location.search);
+    const room = qs.get("room");
+    const token = qs.get("token");
+    if (!room || !token) alert("Missing room/token");
+
+    let ws;
+    let displayStream;
+    const peers = new Map(); // viewerId -> RTCPeerConnection
+    initWS();
+
+    const stopBtn = document.getElementById("stopBtn");
+    const shareBtn = document.getElementById("btnShare");
+    const video = document.getElementById("preview");
+
+    function log(m){ document.getElementById('log').textContent += m+"\n"; }
+
+    function wsSend(obj){ ws.send(JSON.stringify(obj)); }
+
+    async function initWS(){
+        ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/${room}/broadcaster?token=${encodeURIComponent(token)}`);
+        ws.onmessage = async (ev) => {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "viewer-joined") {
+                const id = msg.viewerId;
+                log("viewer joined: "+id);
+                // We'll create an answer when we receive an offer from this viewer.
+            } else if (msg.type === "offer") {
+                const id = msg.viewerId;
+                let pc = peers.get(id);
+                if (!pc) pc = makePeer(id);
+                await pc.setRemoteDescription(msg.sdp);
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
+                wsSend({type:"answer", viewerId:id, sdp: pc.localDescription});
+            } else if (msg.type === "ice") {
+                const id = msg.viewerId;
+                const pc = peers.get(id);
+                if (pc && msg.candidate) {
+                    try { await pc.addIceCandidate(msg.candidate); } catch(e){ log("ICE add error "+e); }
+                }
+            } else if (msg.type === "chat") {
+                addChat(`[${msg.from}] ${msg.text}`);
+            } else if (msg.type === "viewer-left") {
+                const pc = peers.get(msg.viewerId);
+                if (pc) { pc.close(); peers.delete(msg.viewerId); }
+            } else if (msg.type === "viewer-list") {
+                // optional: existing viewers
+            } else if (msg.type === "ended") {
+                // ignore on broadcaster
+            }
+        };
+        ws.onclose = () => log("signaling closed");
+    }
+
+    function makePeer(viewerId){
+        const pc = new RTCPeerConnection();
+        // Stream our display track to this peer
+        for (const track of displayStream.getTracks()) {
+            pc.addTrack(track, displayStream);
+        }
+        pc.onicecandidate = (e) => {
+            if (e.candidate) wsSend({type:"ice", viewerId: viewerId, candidate: e.candidate});
+        };
+        pc.onconnectionstatechange = () => {
+            if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+                peers.delete(viewerId);
+            }
+        };
+        peers.set(viewerId, pc);
+        return pc;
+    }
+
+    shareBtn.onclick = async () => {
+        // Requires HTTPS or localhost
+        displayStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 20 }, audio: false });
+        video.srcObject = displayStream;
+
+        shareBtn.style.display = "none";
+        stopBtn.style.display = "inline-block";
+    };
+
+    stopBtn.onclick = () => {
+        stopSharing();
+    };
+
+    function stopSharing() {
+        if (displayStream) {
+            displayStream.getTracks().forEach(track => track.stop());
+            displayStream = null;
+        }
+        video.srcObject = null;
+
+        stopBtn.style.display = "none";
+        shareBtn.style.display = "inline-block";
+        console.log("Screen sharing stopped.");
+    }
+
+    function addChat(line){
+        const c = document.getElementById("chat");
+        const d = document.createElement("div");
+        d.textContent = line;
+        c.appendChild(d);
+        c.scrollTop = c.scrollHeight;
+    }
+    document.getElementById("sendChat").onclick = () => {
+        const v = document.getElementById("chatInput").value.trim();
+        if (!v) return;
+        wsSend({type:"chat", from:"broadcaster", text:v});
+        document.getElementById("chatInput").value = "";
+    };
+</script>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Screen Share</title>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 40px; max-width: 500px; }
+        h2 { margin-top: 0; }
+        form { border: 1px solid #ccc; padding: 16px; margin-bottom: 24px; border-radius: 8px; }
+        input { margin: 4px 0; padding: 6px; width: 95%; }
+        button { margin-top: 8px; padding: 8px 12px; cursor: pointer; }
+        #room-list { margin-top: 32px; }
+        #room-list ul { list-style: none; padding: 0; }
+        #room-list li { padding: 6px 0; }
+        #room-list a { text-decoration: none; color: blue; }
+    </style>
+</head>
+<body>
+<h2>Screen Share Portal</h2>
+
+<form method="POST" action="/create">
+    <h3>Create Room (Broadcaster)</h3>
+    <label>Room Name:</label><br>
+    <input type="text" name="room" required><br>
+    <label>Password:</label><br>
+    <input type="password" name="password" required><br>
+    <button type="submit">Create & Broadcast</button>
+</form>
+
+<form method="POST" action="/join">
+    <h3>Join Room (Viewer)</h3>
+    <label>Room Name:</label><br>
+    <input type="text" name="room" required><br>
+    <label>Password:</label><br>
+    <input type="password" name="password" required><br>
+    <label>Your Name:</label><br>
+    <input type="text" name="name" required><br>
+    <button type="submit">Join & Watch</button>
+</form>
+
+<div id="room-list">
+    <h3>Available Rooms</h3>
+    <ul id="rooms"></ul>
+</div>
+
+<script>
+    async function loadRooms() {
+        try {
+            let res = await fetch("/rooms");
+            let rooms = await res.json();
+            let list = document.getElementById("rooms");
+            list.innerHTML = "";
+            if (rooms.length === 0) {
+                list.innerHTML = "<li>No rooms available</li>";
+                return;
+            }
+            rooms.forEach(r => {
+                let li = document.createElement("li");
+                let link = document.createElement("a");
+                link.href = "#";
+                link.textContent = r.name;
+                link.onclick = () => {
+                    document.querySelector('form[action="/join"] input[name="room"]').value = r.name;
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                };
+                li.appendChild(link);
+                list.appendChild(li);
+            });
+        } catch (e) {
+            console.error("Failed to load rooms", e);
+        }
+    }
+
+    loadRooms();
+    setInterval(loadRooms, 5000); // refresh every 5s
+</script>
+</body>
+</html>

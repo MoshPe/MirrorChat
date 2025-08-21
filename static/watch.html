@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Watch</title>
+<style>
+    body { font-family: system-ui, sans-serif; margin: 16px; }
+    video { width: 70vw; border: 1px solid #ccc; border-radius: 8px; }
+    #log { white-space: pre-wrap; font-family: ui-monospace, monospace; }
+</style>
+<h2>Watch</h2>
+<div>
+    <video id="player" autoplay playsinline controls></video>
+</div>
+<div>
+    <h3>Chat</h3>
+    <div id="chat" style="border:1px solid #ccc;height:160px;overflow:auto;padding:6px;"></div>
+    <input id="chatInput" placeholder="Type message..." />
+    <button id="sendChat">Send</button>
+</div>
+<pre id="log"></pre>
+
+<script>
+    const qs = new URLSearchParams(location.search);
+    const room = qs.get("room");
+    const token = qs.get("token");
+    const viewerId = qs.get("id") || Math.random().toString(36).slice(2);
+    if (!room || !token) alert("Missing room/token");
+
+    let ws, pc;
+    const player = document.getElementById("player");
+
+    function log(m){ document.getElementById('log').textContent += m+"\n"; }
+    function wsSend(obj){ ws.send(JSON.stringify(obj)); }
+
+    async function init(){
+        ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/${room}/viewer?token=${encodeURIComponent(token)}&id=${encodeURIComponent(viewerId)}`);
+        ws.onmessage = async (ev) => {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "answer") {
+                await pc.setRemoteDescription(msg.sdp);
+            } else if (msg.type === "ice") {
+                if (msg.candidate) {
+                    try { await pc.addIceCandidate(msg.candidate); } catch(e){ log("ICE add error "+e); }
+                }
+            } else if (msg.type === "ended") {
+                log("Broadcast ended");
+                if (pc) pc.close();
+            } else if (msg.type === "chat") {
+                addChat(`[${msg.from}] ${msg.text}`);
+            }
+        };
+
+        pc = new RTCPeerConnection();
+        pc.ontrack = (e) => { player.srcObject = e.streams[0]; };
+        pc.onicecandidate = (e) => { if (e.candidate) wsSend({type:"ice", viewerId, candidate:e.candidate}); };
+
+        // Since we only receive, add a recvonly transceiver
+        pc.addTransceiver("video", { direction: "recvonly" });
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.onopen = () => {
+            wsSend({type:"offer", viewerId, sdp: pc.localDescription});
+        };
+    }
+
+    function addChat(line){
+        const c = document.getElementById("chat");
+        const d = document.createElement("div");
+        d.textContent = line;
+        c.appendChild(d);
+        c.scrollTop = c.scrollHeight;
+    }
+    document.getElementById("sendChat").onclick = () => {
+        const v = document.getElementById("chatInput").value.trim();
+        if (!v) return;
+        wsSend({type:"chat", from: viewerId, text: v});
+        document.getElementById("chatInput").value = "";
+    };
+
+    init();
+</script>
